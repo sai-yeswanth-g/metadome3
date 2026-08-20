@@ -1,0 +1,3 @@
+[submodule "deps/eDOCr"]
+	path = deps/eDOCr
+	url = https://github.com/javvi51/eDOCr
