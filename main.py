@@ -19,11 +19,29 @@ class VisualQuality(BaseModel):
 
 class ViewClassification(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    view_type: Literal["Isometric", "Multi", "Exploded", "Other"] = Field(..., description="Drawing view classification")
+    view_type: Literal["Front View",
+    "Top View",
+    "Right Side View",
+    "Left Side View",
+    "Bottom View",
+    "Rear View",
+    "Multi-View",
+    "Isometric View",
+    "Perspective View",
+    "Exploded Assembly View",
+    "Revolved Profile"] = Field(..., description="Drawing view classification")
 
 class ExplodedCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
     has_measurements: bool = Field(..., description="True if explicit dimensions exist on exploded parts")
+
+class MetricList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    queried_items: List[str] = Field(..., description="A List of metrics queried")
+
+class ObjectDetection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    object_detected: str = Field(..., description="Detected Object/Part in the Image")
 
 class FinalSufficiencyScore(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -44,7 +62,8 @@ class StructuredLLMClient:
         self, 
         prompt: str, 
         schema: Type[T], 
-        image_path: Optional[str] = None
+        image_path: Optional[str] = None,
+        system_prompt : Optional[str] = "You are a specialized CAD drawing quality auditor."
     ) -> T:
         content: Any = prompt
         if image_path and os.path.exists(image_path):
@@ -56,7 +75,7 @@ class StructuredLLMClient:
         response = self.client.chat.completions.create(
             model=self.model_name,
             messages=[
-                {"role": "system", "content": "You are a specialized CAD drawing quality auditor."},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": content}
             ],
             response_format={
@@ -78,7 +97,14 @@ class CadSufficiencyPipeline:
 
     def run(self, img_path: str) -> FinalSufficiencyScore:
         print(f"\n--- Running Sufficiency Assessment: {img_path} ---")
-
+        
+        detection = self.llm.call_structured(
+            f"Identify Object in the provided Image at file_path : {img_path} in a single word",
+            ObjectDetection,
+            img_path,
+            "You are an object detector part of an object detection pipeline idenitfying the object/part when it's visible")
+        
+        print(f"[Stage 0 Passed]: detected object : {detection.object_detected}")
         # Stage 1: Noise Check
         q_res = self.llm.call_structured("Is this drawing image too noisy or degraded to extract data?", VisualQuality, img_path)
         if q_res.is_noisy:
@@ -91,7 +117,13 @@ class CadSufficiencyPipeline:
         print("[Stage 1 Passed]: Noise level is acceptable.")
 
         # Stage 2: View Classification
-        v_res = self.llm.call_structured("Classify the view type: Isometric, Multi, or Exploded.", ViewClassification, img_path)
+        v_res = self.llm.call_structured(
+            "Classify the view type of object/s given in this drawing. from one of"
+            " Front View, Top View, Right Side View, Left Side View, Bottom View "
+            " Rear View, Multi-View, Isometric View, Perspective View, Exploded Assembly View, Revolved Profile",
+            ViewClassification,
+            img_path,
+            "You are a Layout Understand Component of a pipeline meant to classify the CAD drawing presented into identify the view type of drawing.")
         print(f"[Stage 2 Completed]: Detected view type -> '{v_res.view_type}'")
 
         if v_res.view_type == "Exploded":
@@ -105,32 +137,35 @@ class CadSufficiencyPipeline:
                 )
             print("[Stage 2 Passed]: Exploded view contains explicit measurements.")
         else:
-            print("[Stage 2 Passed]: Standard reconstructable view type verified.")
+            print(f"[Stage 2 Passed]: Standard reconstructable view type verified. {v_res.view_type}")
 
-        # Stage 3: OCR Processing
+
         print("[Stage 3]: Running OCR feature extraction...")
         img_raw = cv2.imread(img_path)
-        if img_raw is None or img_raw.size == 0:
-            print("[Stage 3 Failed]: Unable to read input image file.")
-            return FinalSufficiencyScore(
-                is_sufficient="NO",
-                confidence_score=0,
-                reasoning="Pipeline aborted at Stage 3: Image file could not be loaded."
-            )
-
         img_ocr = preprocess_image(img_raw, win_name="OCR Preprocessing")
+        
+        ocr_failed = False
+        edocr_results = []
         try:
             edocr_results = extract_ocr_data(image_input=img_ocr, cluster_t=7)
         except Exception as e:
-            print(f"[Stage 3 Failed]: OCR execution error -> {e}")
-            return FinalSufficiencyScore(
-                is_sufficient="NO",
-                confidence_score=0,
-                reasoning=f"Pipeline aborted at Stage 3: OCR execution threw an exception ({e}). for Image {img_ocr.shape}"
-            )
+            print(f"OCR execution error -> {e}")
+            ocr_failed = True
+            
+            
+        
+        print("[Stage 3]: Extracting dimensions/features using LLMs")
+        metric_list = self.llm.call_structured(
+            "all visible dimensions in this image ? ",
+            MetricList,
+            img_path,
+            "You are part of OCR pipeline designed to extract measurements/dimensions from CAD drawings.")
+        print(f"got {len(metric_list.queried_items)} dimensions/features. ", metric_list.queried_items,sep='\n')
 
         
-        if len(edocr_results) < 3:
+        
+        if len(edocr_results) < 3 and ocr_failed and len(metric_list.queried_items) < 5:
+    
             print(f"[Stage 3 Failed]: Insufficient OCR texts detected (Found: {len(edocr_results)}).")
             return FinalSufficiencyScore(
                 is_sufficient="NO",
@@ -142,29 +177,24 @@ class CadSufficiencyPipeline:
         # Stage 4: Dimension Linking & Detection
         print("[Stage 4]: Running measurement detection and linking...")
         ocr_hint_boxes = [cv2.boundingRect(r["box"]) for r in edocr_results if "box" in r]
-        det_result, annotated_img = interactive_detect(image_path=img_path, ocr_hint_boxes=ocr_hint_boxes)
+        det_result, _ = interactive_detect(image_path=img_path, ocr_hint_boxes=ocr_hint_boxes)
 
-        if len(det_result.dimension_pairs) == 0:
-            print("[Stage 4 Failed]: No dimension measurement links detected.")
-            return FinalSufficiencyScore(
-                is_sufficient="NO",
-                confidence_score=0,
-                reasoning="Pipeline aborted at Stage 4: Measurement detection failed to link OCR text with dimension arrows/lines."
-            )
-        print(f"[Stage 4 Passed]: Successfully linked {len(det_result.dimension_pairs)} dimension pairs.")
 
         # Save annotated detection image temporarily for final audit
         annotated_path = "_temp_annotated_detection.jpg"
-        cv2.imwrite(annotated_path, annotated_img)
+        cv2.imwrite(annotated_path, det_result.annotated)
 
         # Stage 5: Final LLM Synthesis
         ocr_texts = [f"value : {o['pred']['value']}, type : {o['pred']['type']}, box : {o['box']}" for o in edocr_results]
         print("[Stage 5]: Performing final LLM sufficiency audit...")
         payload = {
-            "ocr_text_sample": ocr_texts[:30],
+            "object_detected" : detection.object_detected,
+            "view_type" : v_res.view_type,
+            "ocr_text_sample": ocr_texts,
+            "llm_queried_metrics" : metric_list.queried_items,
             "dimension_pairs_count": len(det_result.dimension_pairs),
             "arrow_boxes_count": len(det_result.solid_boxes) + len(det_result.line_boxes),
-            "detection_summary": det_result.summary()
+            "detection_summary": det_result.summary(),
         }
 
         final_prompt = (
@@ -172,12 +202,44 @@ class CadSufficiencyPipeline:
             f"Extracted Metadata Payload:\n{json.dumps(payload, indent=2)}\n\n"
             f"Is the geometry and dimension set complete enough to model this part accurately in 3D CAD?"
         )
-
+        final_system_prompt = "You are an expert CAD auditor meant to determine Sufficiency of a CAD" 
+        "drawing in having enough data to generate a CAD model."
+        "provide additional requirements needed to construct the CAD model."
         try:
-            final_res = self.llm.call_structured(final_prompt, FinalSufficiencyScore, image_path=annotated_path)
+            final_res = self.llm.call_structured(
+                final_prompt,
+                FinalSufficiencyScore,
+                image_path=annotated_path,
+                system_prompt=final_system_prompt)
         finally:
             if os.path.exists(annotated_path):
                 os.remove(annotated_path)
+        
+        print("[Optional]: solely Using LLM to output sufficiency")
+        payload = {
+            "object_detected" : detection.object_detected,
+            "view_type" : v_res.view_type,
+            "llm_queried_metrics" : metric_list.queried_items,
+        }
+
+        final_prompt = (
+            f"Review the extracted CAD metadata and annotated detection image for 3D reconstruction sufficiency.\n"
+            f"Extracted Metadata Payload:\n{json.dumps(payload, indent=2)}\n\n"
+            f"is the object from drawing constructable in 3D using the data preset ?"
+        )
+
+        llm_only_result = self.llm.call_structured(
+            final_prompt,
+            FinalSufficiencyScore,
+            image_path=img_path,
+            system_prompt=final_system_prompt)
+        
+        print("\n==========================================")
+        print(" LLM Only SUFFICIENCY AUDIT RESULT")
+        print("==========================================")
+        print(f"Sufficient : {llm_only_result.is_sufficient}")
+        print(f"Confidence : {llm_only_result.confidence_score:.2f}")
+        print(f"Reasoning  : {llm_only_result.reasoning}")
 
         return final_res
 
