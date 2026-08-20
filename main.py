@@ -11,6 +11,15 @@ from preprocessor import preprocess_image
 from ocr_edocr import extract_ocr_data
 from detect_measurements import interactive_detect, DetectionResult
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
+MODEL_BASE_URL = os.getenv("MODEL_BASE_URL", "http://localhost:1234/v1")
+MODEL_API_KEY = os.getenv("MODEL_API_KEY", "lm-studio")
+MODEL_NAME = os.getenv("MODEL_NAME", "local-model")
+TEMPERATURE = float(os.getenv("TEMPERATURE", 0.0))
+
 T = TypeVar("T", bound=BaseModel)
 
 class VisualQuality(BaseModel):
@@ -54,8 +63,8 @@ def encode_image(image_path: str) -> str:
         return base64.b64encode(f.read()).decode("utf-8")
 
 class StructuredLLMClient:
-    def __init__(self, base_url: str = "http://localhost:1234/v1", model_name: str = "local-model"):
-        self.client = OpenAI(base_url=base_url, api_key="lm-studio")
+    def __init__(self, base_url, model_name, api_key):
+        self.client = OpenAI(base_url=base_url, api_key=api_key)
         self.model_name = model_name
 
     def call_structured(
@@ -246,12 +255,11 @@ class CadSufficiencyPipeline:
 def main():
     parser = argparse.ArgumentParser(description="Deterministic CAD Sufficiency Pipeline")
     parser.add_argument("image", help="Path to engineering drawing image")
-    parser.add_argument("--url", default="http://localhost:1234/v1", help="API URL base")
-    parser.add_argument("--model", default="local-model", help="Model identification string")
+    
 
     args = parser.parse_args()
 
-    client = StructuredLLMClient(base_url=args.url, model_name=args.model)
+    client = StructuredLLMClient(MODEL_BASE_URL, MODEL_NAME, MODEL_API_KEY)
     pipeline = CadSufficiencyPipeline(llm_client=client)
 
     result = pipeline.run(img_path=args.image)
