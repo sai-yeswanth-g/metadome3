@@ -27,10 +27,13 @@ from preprocessor import preprocess_image
 import numpy as np
 import cv2
 
+from diskcache import Cache
+
 
 Box = Tuple[int, int, int, int]        # x, y, w, h
 Point = Tuple[float, float]            # x, y
 
+cache = Cache('./cache')
 
 @dataclass
 class Arrow:
@@ -1061,7 +1064,7 @@ def _show_result(result: DetectionResult, image_path: str, min_area: float, max_
     plt.tight_layout()
     plt.show()
 
-
+@cache.memoize()
 def interactive_detect(image_path: Optional[str] = None, ocr_hint_boxes = None , margin: float = 0.5):
     """
     Interactive workflow:

@@ -1,0 +1,2 @@
+YES
+since multiple views are presented with sufficient annotation.

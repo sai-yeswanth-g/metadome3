@@ -54,6 +54,7 @@ from diskcache import Cache
 
 cache = Cache('./cache')
 
+@cache.memoize()
 def extract_ocr_data(
     image_input: str | np.ndarray,
     cluster_t: int = 7,
