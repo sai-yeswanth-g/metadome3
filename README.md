@@ -68,3 +68,15 @@ the individual components are in no way perfect, but the basic structure is in p
 
 ## unaddressed things
 at the current stage the methods used don't reliably identify anything related to topology, measurements or constraints/DOF. even OCR is non deterministic and requires parameter estimation for algorithms. and hence although theoretically a sufficiency score/metric can be defined as a weighted aggregrate in said categories, because it was not possible to implement something in such a short time and even defining such a metric would be pointless and only work with mock data, I focused more on treating sufficiency as a metric informed on the sketch details - a subjective metric that is a result of information extracted using classical methods and LLM subjectivity and encountered some conflicting and interesting results. 
+
+
+# 🛠️ Behind The Scenes (BTS) and some Honorable mentions.
+
+| **Parts Detection** | **Interactive Preprocessing** | **Feature Extraction** | **Dimension Linking** |
+| :---: | :---: | :---: | :---: |
+| ![Parts Detector](./bts/parts_detector.png) | ![Interactive Preprocessor](./bts/interactive_preprocessor.png) | ![Feature Extraction](./bts/feature_extraction.png) | ![Dimension Linking](./bts/dimension_linking.png) |
+
+
+| Classical Analysis | Parameter Estimation | Human in the Loop | Hand Drawn Sketch |
+| :---: | :---: | :---: | :---: |
+| ![Classical Analysis](./bts/classical_analysis.png) | ![Parameter Estimation](./bts/parameter_estimation.png) | ![Human in the Loop](./bts/human_in_the_loop.png) | ![Hand Drawing](./bts/hand_drawing.png) |
